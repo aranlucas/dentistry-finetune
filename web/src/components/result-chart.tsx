@@ -117,7 +117,7 @@ export function ResultChart({
           key={band
             .map((group) => `${group.label}:${group.columns.map((column) => column.id).join(":")}`)
             .join("|")}
-          className="overflow-x-auto pbe-1 not-first:mbs-5"
+          className="result-band overflow-x-auto pbe-1 not-first:mbs-5"
         >
           <Band
             groups={band}
@@ -138,10 +138,10 @@ export function ResultChart({
 }
 
 function Band({ groups, rows, selected, onSelect, showTally, reveal, cellMin }: BandProps) {
-  const template = `9.5rem ${groups.map((g) => `repeat(${g.columns.length},minmax(${cellMin}px,1fr))`).join(" 18px ")} 5.5rem`;
+  const template = `var(--row-label-width) ${groups.map((g) => `repeat(${g.columns.length},minmax(${cellMin}px,1fr))`).join(" 18px ")} 5.5rem`;
 
   return (
-    <div className="grid min-w-chart-floor" style={{ gridTemplateColumns: template }}>
+    <div className="result-band-grid grid" style={{ gridTemplateColumns: template }}>
       <span />
       {groups.map((g, i) => (
         <Fragment key={`${g.label}:${g.columns.map((column) => column.id).join(":")}`}>
@@ -173,7 +173,7 @@ function Band({ groups, rows, selected, onSelect, showTally, reveal, cellMin }: 
       <span />
       {rows.map((row, r) => (
         <Fragment key={row.key}>
-          <span className="flex items-center pe-detail-inset text-control font-semibold whitespace-nowrap">
+          <span className="sticky inset-s-0 z-10 flex items-center border-e border-rule bg-sheet pe-2 text-control/snug font-semibold">
             {row.label}
           </span>
           {groups.map((g, i) => (

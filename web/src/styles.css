@@ -161,3 +161,12 @@
 @utility w-counter {
   width: min(380px, 100%);
 }
+
+.result-band {
+  --row-label-width: clamp(6.5rem, 16vw, 9.5rem);
+  scroll-padding-inline-start: var(--row-label-width);
+}
+.result-band-grid {
+  width: max-content;
+  min-width: max(100%, var(--spacing-chart-floor));
+}
