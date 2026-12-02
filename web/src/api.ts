@@ -1,4 +1,4 @@
-import { queryOptions } from "@tanstack/react-query";
+import { mutationOptions, queryOptions } from "@tanstack/react-query";
 import { z } from "zod";
 
 export class LocalDataError extends Error {}
@@ -30,7 +30,7 @@ async function read<S extends z.ZodType>(
 export const getJSON = async <S extends z.ZodType>(url: string, schema: S) =>
   read(schema, await fetch(url), `Local data unavailable at ${url}.`);
 
-export interface QuestionPredictionRequest {
+interface QuestionPredictionRequest {
   question: string;
   condition: "base" | "adapter";
   run?: string;
@@ -50,11 +50,7 @@ interface PredictionPassage {
 
 type PredictionRequest = QuestionPredictionRequest | PilotPredictionRequest;
 
-export const postJSON = async <S extends z.ZodType>(
-  url: string,
-  body: PredictionRequest,
-  schema: S,
-) =>
+const postJSON = async <S extends z.ZodType>(url: string, body: PredictionRequest, schema: S) =>
   read(
     schema,
     await fetch(url, {
@@ -178,7 +174,7 @@ const practice = z.array(
   }),
 );
 
-export const pilotPrediction = z.object({
+const pilotPrediction = z.object({
   raw: z.string(),
   seconds: z.number(),
   schema_valid: z.boolean(),
@@ -225,7 +221,7 @@ const qa = z.object({
 
 export type Qa = z.infer<typeof qa>;
 
-export const generation = z.object({
+const generation = z.object({
   raw: z.string(),
   seconds: z.number(),
   generation_tokens: z.number(),
@@ -288,6 +284,19 @@ export type Development = z.infer<typeof development>;
 export const READER_MODE = "Question with reviewer-selected publisher excerpts";
 
 export const api = {
+  // Interactive predictions produce one-off answers and never modify the saved run queries.
+  predictNote: () =>
+    mutationOptions({
+      gcTime: 0,
+      mutationFn: (request: PilotPredictionRequest) =>
+        postJSON("/api/predict", request, pilotPrediction),
+    }),
+  predictQuestion: (experiment: "qa" | "development") =>
+    mutationOptions({
+      gcTime: 0,
+      mutationFn: (request: QuestionPredictionRequest) =>
+        postJSON(`/api/${experiment}/predict`, request, generation),
+    }),
   results: () =>
     queryOptions({ queryKey: ["results"], queryFn: () => getJSON("/api/results", report) }),
   comparison: () =>

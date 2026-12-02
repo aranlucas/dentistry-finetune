@@ -1,10 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   api,
-  pilotPrediction,
-  postJSON,
   PILOT_KEYS,
   type Comparison,
   type PilotCase,
@@ -37,6 +35,8 @@ type PilotCaseDetailProps = {
   outputOf: (e: PilotCase, key: PilotKey) => PilotOutput;
 };
 
+type AnswerContractProps = { report: Report };
+
 type TryProps = { c?: Comparison };
 
 const route = getRouteApi("/");
@@ -60,8 +60,8 @@ export function Pilot() {
   const navigate = route.useNavigate();
   const [navigationError, setNavigationError] = useState<Error | null>(null);
   const c = comparison.data;
-  const canReplay = !!(c?.reproduction && c.report);
-  const replay = (search.run ?? (canReplay ? "replay" : "original")) === "replay" && canReplay;
+  const canReplay = Boolean(c?.reproduction && c.report);
+  const replay = canReplay && search.run !== "original";
   const report = replay ? c?.report : results.data;
   const error = results.error ?? comparison.error;
 
@@ -101,21 +101,11 @@ export function Pilot() {
               { value: "original", label: "Original" },
               {
                 value: "replay",
-                label: c?.report?.reproduction_status
-                  ? c.report.reproduction_status === "resource_blocked"
-                    ? "Reproduction (paused)"
-                    : "Reproduction (running)"
-                  : "Reproduction",
+                label: reproductionLabel(c?.report?.reproduction_status),
                 disabled: !canReplay,
               },
             ]}
-            note={
-              !c
-                ? "Checking for local answer files."
-                : replay
-                  ? "New generations from the same frozen recipe. The original results are unchanged."
-                  : "Scores from the saved report. Per-case answer files may be absent."
-            }
+            note={pilotRunNote(c, replay)}
           />
         }
       />
@@ -128,6 +118,24 @@ export function Pilot() {
       </Section>
     </Sheet>
   );
+}
+
+function reproductionLabel(status: Report["reproduction_status"]) {
+  if (!status) {
+    return "Reproduction";
+  }
+
+  return status === "resource_blocked" ? "Reproduction (paused)" : "Reproduction (running)";
+}
+
+function pilotRunNote(comparison: Comparison | undefined, replay: boolean) {
+  if (!comparison) {
+    return "Checking for local answer files.";
+  }
+
+  return replay
+    ? "New generations from the same frozen recipe. The original results are unchanged."
+    : "Scores from the saved report. Per-case answer files may be absent.";
 }
 
 function headline(r: Report | undefined, error: Error | null) {
@@ -178,8 +186,6 @@ function Results({ c, report: r, replay }: ResultsProps) {
   const selected = within(filtered, focusedCase);
   const selectedCase = c.cases.find((entry) => entry.id === selected);
   const have = replay ? c.available_outputs : c.original_available_outputs;
-  const failures = r.qualitative_failures;
-  const why = failures?.adapter_rag?.schema_failure_reasons ?? {};
 
   return (
     <>
@@ -239,99 +245,7 @@ function Results({ c, report: r, replay }: ResultsProps) {
         />
       )}
 
-      <Section
-        title="The answer contract"
-        intro="A usable answer is valid JSON, follows the schema, quotes the right ending, and cites the right excerpt. Abstaining when the evidence is missing counts as correct."
-      >
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-control tabular-nums">
-            <thead>
-              <tr className="border-be-2 border-form text-sm text-form">
-                {[
-                  "Condition",
-                  "Parseable JSON",
-                  "Valid schema",
-                  "Exact answer and citation",
-                  "Correct abstentions",
-                ].map((h, i) => (
-                  <th
-                    key={h}
-                    scope="col"
-                    className={`px-3 pbe-3 align-bottom font-normal ${i ? "text-end" : "pl-0 text-left"}`}
-                  >
-                    {h}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {PILOT_KEYS.map((key) => {
-                const v = r.conditions[key];
-
-                return (
-                  <tr key={key} className="border-be border-rule">
-                    <th
-                      scope="row"
-                      className="py-3 pe-3 text-start font-semibold whitespace-nowrap"
-                    >
-                      {names[key]}
-                    </th>
-                    {[
-                      { id: "json", value: v.metrics.json_valid },
-                      { id: "schema", value: v.metrics.schema_valid },
-                      { id: "exact", value: v.metrics.semantic_exact },
-                      { id: "abstentions", value: v.abstention_cases.semantic_exact },
-                    ].map(({ id, value: t }) => (
-                      <td
-                        key={id}
-                        className={`p-3 text-end font-num text-subtitle ${t.total && t.count === t.total ? "text-pass" : "text-fail"}`}
-                      >
-                        {tally(t)}
-                      </td>
-                    ))}
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-        <div className="mbs-6 grid gap-6 text-control text-muted md:grid-cols-2 md:gap-12">
-          <div>
-            <H3 className="text-ink">How the base model failed</H3>
-            {failures?.base_rag ? (
-              <>
-                <p>
-                  {failures.base_rag.categories.unstructured_prose_or_echo ?? 0} answers were free
-                  text or echoed the prompt instead of JSON.
-                </p>
-                <p className="mbs-1.5">
-                  The expected ending appeared somewhere in{" "}
-                  {failures.base_rag.target_ending_in_unstructured_output} of them. That doesn’t
-                  meet the contract, so they count as failures.
-                </p>
-              </>
-            ) : (
-              <p>Failure categories are not available for this run.</p>
-            )}
-          </div>
-          <div>
-            <H3 className="text-ink">How the fine-tuned model failed</H3>
-            {failures?.adapter_rag ? (
-              <>
-                <p>{why["JSON parse failure"] ?? 0} answers attempted JSON that didn’t parse.</p>
-                <p className="mbs-1.5">
-                  {(why["Invalid citation label"] ?? 0) +
-                    (why["Inconsistent abstention/citation"] ?? 0)}{" "}
-                  parsed but broke the schema: a made-up citation label, or an abstention that also
-                  cited an excerpt.
-                </p>
-              </>
-            ) : (
-              <p>Failure categories are not available for this run.</p>
-            )}
-          </div>
-        </div>
-      </Section>
+      <AnswerContract report={r} />
 
       <TrainingRun
         title="Loss fell; answers didn’t improve"
@@ -423,6 +337,104 @@ function Results({ c, report: r, replay }: ResultsProps) {
   );
 }
 
+function AnswerContract({ report }: AnswerContractProps) {
+  const failures = report.qualitative_failures;
+  const why = failures?.adapter_rag?.schema_failure_reasons ?? {};
+
+  return (
+    <Section
+      title="The answer contract"
+      intro="A usable answer is valid JSON, follows the schema, quotes the right ending, and cites the right excerpt. Abstaining when the evidence is missing counts as correct."
+    >
+      <div className="overflow-x-auto">
+        <table className="w-full border-collapse text-control tabular-nums">
+          <thead>
+            <tr className="border-be-2 border-form text-sm text-form">
+              {[
+                "Condition",
+                "Parseable JSON",
+                "Valid schema",
+                "Exact answer and citation",
+                "Correct abstentions",
+              ].map((h, i) => (
+                <th
+                  key={h}
+                  scope="col"
+                  className={`px-3 pbe-3 align-bottom font-normal ${i ? "text-end" : "pl-0 text-left"}`}
+                >
+                  {h}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {PILOT_KEYS.map((key) => {
+              const v = report.conditions[key];
+
+              return (
+                <tr key={key} className="border-be border-rule">
+                  <th scope="row" className="py-3 pe-3 text-start font-semibold whitespace-nowrap">
+                    {names[key]}
+                  </th>
+                  {[
+                    { id: "json", value: v.metrics.json_valid },
+                    { id: "schema", value: v.metrics.schema_valid },
+                    { id: "exact", value: v.metrics.semantic_exact },
+                    { id: "abstentions", value: v.abstention_cases.semantic_exact },
+                  ].map(({ id, value: t }) => (
+                    <td
+                      key={id}
+                      className={`p-3 text-end font-num text-subtitle ${t.total && t.count === t.total ? "text-pass" : "text-fail"}`}
+                    >
+                      {tally(t)}
+                    </td>
+                  ))}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <div className="mbs-6 grid gap-6 text-control text-muted md:grid-cols-2 md:gap-12">
+        <div>
+          <H3 className="text-ink">How the base model failed</H3>
+          {failures?.base_rag ? (
+            <>
+              <p>
+                {failures.base_rag.categories.unstructured_prose_or_echo ?? 0} answers were free
+                text or echoed the prompt instead of JSON.
+              </p>
+              <p className="mbs-1.5">
+                The expected ending appeared somewhere in{" "}
+                {failures.base_rag.target_ending_in_unstructured_output} of them. That doesn’t meet
+                the contract, so they count as failures.
+              </p>
+            </>
+          ) : (
+            <p>Failure categories are not available for this run.</p>
+          )}
+        </div>
+        <div>
+          <H3 className="text-ink">How the fine-tuned model failed</H3>
+          {failures?.adapter_rag ? (
+            <>
+              <p>{why["JSON parse failure"] ?? 0} answers attempted JSON that didn’t parse.</p>
+              <p className="mbs-1.5">
+                {(why["Invalid citation label"] ?? 0) +
+                  (why["Inconsistent abstention/citation"] ?? 0)}{" "}
+                parsed but broke the schema: a made-up citation label, or an abstention that also
+                cited an excerpt.
+              </p>
+            </>
+          ) : (
+            <p>Failure categories are not available for this run.</p>
+          )}
+        </div>
+      </div>
+    </Section>
+  );
+}
+
 const limits =
   "This is a narrow extraction task. It doesn’t test dental question answering, oral-board reasoning, or clinical reliability. The keyword baseline wins because the question quotes the start of the target sentence.";
 
@@ -495,23 +507,23 @@ function Try({ c }: TryProps) {
   const [s1, setS1] = useState("The blue lamp is on the desk.");
   const [s2, setS2] = useState("The red coat is by the door.");
   const [model, setModel] = useState<PilotKey>("retrieval");
-  const [sample, setSample] = useState(0);
+  const nextSample = useRef(0);
   const [hint, setHint] = useState<string>();
 
-  const run = useMutation({
-    mutationFn: () => {
-      const passages = [];
+  const run = useMutation(api.predictNote());
 
-      for (const text of [s1, s2]) {
-        if (text) {
-          passages.push({ citation: `S${passages.length + 1}`, text });
-        }
+  const completeNote = () => {
+    const passages = [];
+
+    for (const text of [s1, s2]) {
+      if (text) {
+        passages.push({ citation: `S${passages.length + 1}`, text });
       }
+    }
 
-      return postJSON("/api/predict", { condition: model, note, passages }, pilotPrediction);
-    },
-    onMutate: () => setHint(undefined),
-  });
+    setHint(undefined);
+    run.mutate({ condition: model, note, passages });
+  };
 
   const ready = (key: PilotKey) =>
     key === "retrieval" ||
@@ -520,8 +532,15 @@ function Try({ c }: TryProps) {
   const loadSample = async () => {
     try {
       const rows = await client.fetchQuery(api.practice());
-      const e = rows[sample % rows.length];
-      setSample(sample + 1);
+
+      if (!rows.length) {
+        setHint("There are no held-out examples to load.");
+
+        return;
+      }
+
+      const e = rows[nextSample.current % rows.length];
+      nextSample.current += 1;
       setNote(e.note);
       setS1(e.passages[0]?.text ?? "");
       setS2(e.passages[1]?.text ?? "");
@@ -543,7 +562,7 @@ function Try({ c }: TryProps) {
       }}
       action="Complete the note"
       busy={run.isPending}
-      onRun={() => run.mutate()}
+      onRun={completeNote}
       models={PILOT_KEYS.map((k) => ({
         value: k,
         label: ready(k) ? names[k] : `${names[k]} (weights not on this Mac)`,

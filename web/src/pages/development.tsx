@@ -1,15 +1,7 @@
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
 import { useState, type RefObject } from "react";
-import {
-  api,
-  generation,
-  postJSON,
-  READER_MODE,
-  type QuestionPredictionRequest,
-  type DevCase,
-  type Development as DevData,
-} from "../api";
+import { api, READER_MODE, type DevCase, type Development as DevData } from "../api";
 import { Sheet } from "../components/folder";
 import {
   Answer,
@@ -55,16 +47,24 @@ const verdictText: Record<Glyph, string> = {
 
 const glyph = (e: DevCase, key: Key): Glyph => e.outputs[key]?.judgment?.decision ?? "none";
 
+function reviewHeadline(data: DevData | undefined, error: Error | null) {
+  if (!data) {
+    return error ? "Results unavailable" : "Reading the reviewed answers…";
+  }
+
+  const { base, adapter } = data.counts;
+
+  return base.pending + adapter.pending
+    ? "Review is still in progress"
+    : `The fine-tuned model passed review on ${adapter.pass} of ${data.cases.length} questions`;
+}
+
 export function Development() {
   const { run } = route.useSearch();
   const navigate = route.useNavigate();
   const [navigationError, setNavigationError] = useState<Error | null>(null);
   const dev = useQuery({ ...api.development(run), placeholderData: keepPreviousData });
   const d = dev.data;
-  const n = d?.cases.length ?? 0;
-  const base = d?.counts.base;
-  const tuned = d?.counts.adapter;
-  const pending = (base?.pending ?? 0) + (tuned?.pending ?? 0);
   const { selected: focusedCase, inspectorRef, open, setSelected } = useCaseFocus();
 
   return (
@@ -74,16 +74,8 @@ export function Development() {
     >
       <Alert error={navigationError ?? dev.error} />
       <Lead
-        headline={
-          !d || !base || !tuned
-            ? dev.error
-              ? "Results unavailable"
-              : "Reading the reviewed answers…"
-            : pending
-              ? "Review is still in progress"
-              : `The fine-tuned model passed review on ${tuned.pass} of ${n} questions`
-        }
-        lede={`The base model passed on ${base?.pass ?? "–"} of the same questions. Each question asks about a fact the model trained on, in new wording. Both models answer; the assistant judges each answer against the source-supported study answer. Read the answers, the judgments, and the reasons below.`}
+        headline={reviewHeadline(d, dev.error)}
+        lede={`The base model passed on ${d?.counts.base.pass ?? "–"} of the same questions. Each question asks about a fact the model trained on, in new wording. Both models answer; the assistant judges each answer against the source-supported study answer. Read the answers, the judgments, and the reasons below.`}
         run={
           d && (
             <RunPicker
@@ -357,18 +349,7 @@ function Ask({ d, run, current }: AskProps) {
   const [reference, setReference] = useState("");
   const [model, setModel] = useState<Key>("adapter");
 
-  const ask = useMutation({
-    mutationFn: () => {
-      const request: QuestionPredictionRequest = { question, condition: model, run };
-
-      if (reader) {
-        request.reference = reference;
-      }
-
-      return postJSON("/api/development/predict", request, generation);
-    },
-  });
-
+  const ask = useMutation(api.predictQuestion("development"));
   const r = ask.data;
 
   return (
@@ -383,7 +364,9 @@ function Ask({ d, run, current }: AskProps) {
       action="Answer locally"
       busy={ask.isPending}
       disabled={!d.training || !question.trim()}
-      onRun={() => ask.mutate()}
+      onRun={() =>
+        ask.mutate({ question, condition: model, run, reference: reader ? reference : undefined })
+      }
       output={r?.raw}
       models={[
         { value: "adapter", label: labels.adapter },
