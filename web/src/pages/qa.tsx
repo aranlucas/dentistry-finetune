@@ -1,7 +1,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
 import { useState } from "react";
-import { api, generation, postJSON, type Qa as QaData, type QaOutput } from "../api";
+import { api, type Qa as QaData, type QaOutput } from "../api";
 import { Sheet } from "../components/folder";
 import { Answer, Answers, Evidence, Inspector, Prompt, SourceLink } from "../components/inspector";
 import { Alert, Finding, Lead, RunPicker, Section } from "../components/lead";
@@ -32,6 +32,31 @@ type Key = keyof typeof labels;
 const mean = (rows: NonNullable<QaOutput>[]) =>
   rows.length ? rows.reduce((s, r) => s + r.reference_word_f1, 0) / rows.length : null;
 
+function qaHeadline(
+  data: QaData | undefined,
+  error: Error | null,
+  complete: boolean,
+  base: NonNullable<QaOutput>[],
+  tuned: NonNullable<QaOutput>[],
+) {
+  if (!data) {
+    return error ? "Results unavailable" : "Answering study questions without notes";
+  }
+
+  if (!complete) {
+    return data.status.status === "resource_blocked"
+      ? "This run is paused for memory"
+      : "This run is still in progress";
+  }
+
+  // Twelve questions can't support a fine distinction, so small differences read as no change.
+  const delta = (mean(tuned) ?? 0) - (mean(base) ?? 0);
+
+  return delta > 0.03
+    ? "The fine-tuned answers share more words with the references"
+    : "Fine-tuning didn’t bring the answers closer to the references";
+}
+
 export function Qa() {
   const { run = "long" } = route.useSearch();
   const navigate = route.useNavigate();
@@ -45,7 +70,6 @@ export function Qa() {
   const base = saved("base");
   const tuned = saved("adapter");
   const complete = !!d && base.length === d.cases.length && tuned.length === d.cases.length;
-  const delta = (mean(tuned) ?? 0) - (mean(base) ?? 0);
 
   return (
     <Sheet
@@ -57,20 +81,7 @@ export function Qa() {
         hint="Point .local/qa-run-history.json at the local run directories, then reload."
       />
       <Lead
-        headline={
-          !d
-            ? qa.error
-              ? "Results unavailable"
-              : "Answering study questions without notes"
-            : complete
-              ? // Twelve questions can't support a fine distinction, so small differences read as no change.
-                delta > 0.03
-                ? "The fine-tuned answers share more words with the references"
-                : "Fine-tuning didn’t bring the answers closer to the references"
-              : d.status.status === "resource_blocked"
-                ? "This run is paused for memory"
-                : "This run is still in progress"
-        }
+        headline={qaHeadline(d, qa.error, complete, base, tuned)}
         lede="A small Qwen3 model is fine-tuned on authored answers to AAPD flashcard questions, then asked twelve questions from topics it never trained on. No excerpts are supplied. Each answer sits beside the authored reference so you can judge it yourself."
         run={
           <RunPicker
@@ -328,9 +339,7 @@ function Ask({ run, trained }: AskProps) {
   const [question, setQuestion] = useState("");
   const [model, setModel] = useState<Key>("base");
 
-  const ask = useMutation({
-    mutationFn: () => postJSON("/api/qa/predict", { question, condition: model, run }, generation),
-  });
+  const ask = useMutation(api.predictQuestion("qa"));
 
   const r = ask.data;
 
@@ -346,7 +355,7 @@ function Ask({ run, trained }: AskProps) {
       action="Answer the question"
       busy={ask.isPending}
       disabled={!question.trim()}
-      onRun={() => ask.mutate()}
+      onRun={() => ask.mutate({ question, condition: model, run })}
       output={r?.raw}
       models={[
         { value: "base", label: labels.base },
