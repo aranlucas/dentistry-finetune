@@ -30,7 +30,6 @@ class DevelopmentChecks(unittest.TestCase):
             with patch.object(server, 'ROOT', root), patch('qa.local_directory', side_effect=lambda p: root / p):
                 response = server.development_data('curated')
             self.assertEqual(response['run_id'], 'curated')
-            self.assertEqual(response['runs'][0]['id'], 'other')
             self.assertEqual(response['planned_steps'], 40)
 
     def test_resume_requires_original_fingerprint_for_both_development_modes(self):

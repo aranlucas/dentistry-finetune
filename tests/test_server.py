@@ -9,7 +9,7 @@ import unittest
 from server import make_server
 
 
-class ServerOriginTests(unittest.TestCase):
+class LocalHTTPTestCase(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -43,6 +43,8 @@ class ServerOriginTests(unittest.TestCase):
         finally:
             connection.close()
 
+
+class ServerOriginTests(LocalHTTPTestCase):
     def test_direct_loopback_remains_available(self):
         httpd = self.start_server()
         self.assertEqual(httpd.server_address[0], '127.0.0.1')
@@ -73,10 +75,7 @@ class ServerOriginTests(unittest.TestCase):
         self.assertEqual(self.request(httpd, 'fix-ui.oral-board-local-lab.localhost', origin), 403)
 
 
-if __name__ == '__main__':
-    unittest.main()
-
-class ServerFailureTests(ServerOriginTests):
+class ServerFailureTests(LocalHTTPTestCase):
     def test_missing_and_corrupt_saved_results_return_json(self):
         import json
         with tempfile.TemporaryDirectory() as temporary, patch('server.ROOT', Path(temporary)):
@@ -163,3 +162,7 @@ class ServerFailureTests(ServerOriginTests):
                 stop.set()
                 thread.join(2)
             self.assertFalse(server.BUSY.locked())
+
+
+if __name__ == '__main__':
+    unittest.main()
