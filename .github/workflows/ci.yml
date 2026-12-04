@@ -91,7 +91,8 @@ jobs:
 
       - name: Install pinned e2e browser
         working-directory: web
-        run: npx --no-install e2e-web install chromium --with-deps
+        # The lockfile pins this CLI to the Playwright version used by @e2e-dev/web.
+        run: npx --no-install playwright-core install chromium --with-deps --only-shell
 
       - name: Deterministic study journeys (no model credentials)
         working-directory: web
